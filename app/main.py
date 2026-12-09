@@ -9,7 +9,7 @@ from fastapi import FastAPI, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.database import get_db
+from app.database import get_db, Base, engine
 
 from app.security import hash_password, verify_password
 from app.auth import create_access_token
@@ -52,6 +52,7 @@ app = FastAPI(
     description="REST API for uploading documents and asking questions about them (RAG).",
 )
 
+Base.metadata.create_all(bind=engine)
 app.state.limiter = limiter
 app.add_exception_handler(
     RateLimitExceeded,
