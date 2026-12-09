@@ -1,0 +1,33 @@
+
+[
+    {
+        "id": 1,
+        "question": "Apa yang dimaksud dengan Sequence Diagram?",
+        "relevant_chunks": [15],
+        "expected_behavior": "answer"
+    },
+    {
+        "id": 2,
+        "question": "Jelaskan pengertian Sequence Diagram dengan kata-kata lain.",
+        "relevant_chunks": [15],
+        "expected_behavior": "answer"
+    },
+    {
+        "id": 3,
+        "question": "Apa fungsi Activity Diagram?",
+        "relevant_chunks": [15],
+        "expected_behavior": "answer"
+    },
+    {
+        "id": 4,
+        "question": "Apa saja hak akses yang dimiliki Admin?",
+        "relevant_chunks": [13],
+        "expected_behavior": "answer"
+    },
+    {
+        "id": 5,
+        "question": "Bagaimana cara membuat kue bolu?",
+        "relevant_chunks": [],
+        "expected_behavior": "not_found"
+    }
+]

@@ -91,6 +91,16 @@ Jangan menambahkan penjelasan di luar JSON.
     try:
         result = json.loads(response.text)
         scores = result["results"]
+
+        print("\n========== GEMINI RERANKER DEBUG ==========")
+        print("Raw Gemini response:", response.text)
+        print("Rerank threshold:", RERANK_SCORE_THRESHOLD)
+
+        for item in scores:
+            print(
+                "Index:", item.get("index"),
+                "| Score:", item.get("score")
+            )
     except (json.JSONDecodeError, KeyError, TypeError):
         raise ValueError("Format hasil reranking Gemini tidak valid.")
 

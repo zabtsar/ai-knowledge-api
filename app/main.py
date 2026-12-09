@@ -26,6 +26,22 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
+from app.rag.chain import rag_pipeline
+
+import os
+import tempfile
+
+from fastapi import UploadFile, File
+from app.rag.ingestion import ingest_document
+
+from app.rag.memory import (
+    create_session,
+    get_user_sessions,
+    get_conversation_history,
+    session_belongs_to_user,
+    delete_session
+)
+
 from app.core.config import APP_ENV, APP_NAME, APP_VERSION
 
 limiter = Limiter(key_func=get_remote_address)
@@ -344,3 +360,173 @@ def admin_dashboard(
         "username": current_user.username,
         "role": current_user.role
     }
+
+
+
+@app.post("/chat", response_model=schemas.ChatResponse)
+def chat_with_documents(
+    payload: schemas.ChatRequest,
+    current_user: models.User = Depends(get_current_user)
+):
+    if not session_belongs_to_user(
+        payload.session_id,
+        current_user.id
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found"
+        )
+
+    try:
+        result = rag_pipeline(
+            question=payload.question,
+            session_id=payload.session_id
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        import traceback
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Terjadi kesalahan saat memproses dokumen."
+        )
+
+
+
+@app.post(
+    "/documents/upload",
+    response_model=schemas.DocumentUploadResponse
+)
+
+def upload_document(file: UploadFile = File(...)):
+    # Validasi ekstensi file
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail="Hanya file PDF yang diperbolehkan."
+        )
+
+    temp_path = None
+
+    try:
+        # Simpan file sementara
+        with tempfile.NamedTemporaryFile(
+            delete=False,
+            suffix=".pdf"
+        ) as temp_file:
+            temp_path = temp_file.name
+
+            while True:
+                chunk = file.file.read(1024 * 1024)
+
+                if not chunk:
+                    break
+
+                temp_file.write(chunk)
+
+        # Proses ingestion
+        result = ingest_document(
+            file_path=temp_path,
+            document_name=os.path.basename(file.filename)
+        )
+
+        # Gunakan nama asli file untuk response
+        result["document_name"] = os.path.basename(file.filename)
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    
+    except Exception as error:
+        import traceback
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Terjadi kesalahan saat memproses dokumen."
+        )
+
+
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        file.file.close()
+
+
+# =====================================
+# SESSION MANAGEMENT
+# =====================================
+
+@app.post(
+    "/sessions",
+    response_model=schemas.SessionResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def create_chat_session(
+    current_user: models.User = Depends(get_current_user)
+):
+    return create_session(current_user.id)
+
+@app.get(
+    "/sessions",
+    response_model=List[schemas.SessionListResponse]
+)
+def list_chat_sessions(
+    current_user: models.User = Depends(get_current_user)
+):
+    return get_user_sessions(current_user.id)
+
+@app.get(
+    "/sessions/{session_id}/history",
+    response_model=List[schemas.ConversationHistoryResponse]
+)
+def get_chat_history(
+    session_id: str,
+    current_user: models.User = Depends(get_current_user)
+):
+    if not session_belongs_to_user(
+        session_id,
+        current_user.id
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found"
+        )
+
+    return get_conversation_history(session_id)
+
+@app.delete(
+    "/sessions/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT
+)
+def remove_chat_session(
+    session_id: str,
+    current_user: models.User = Depends(get_current_user)
+):
+    deleted = delete_session(
+        session_id,
+        current_user.id
+    )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found"
+        )
+
+    return None

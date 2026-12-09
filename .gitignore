@@ -15,3 +15,13 @@ venv/
 
 # IDE
 .vscode/
+
+# Local database
+database/
+*.db
+*.sqlite
+*.sqlite3
+
+# Temporary files
+*.log
+temp/

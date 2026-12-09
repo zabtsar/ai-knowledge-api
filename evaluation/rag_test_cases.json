@@ -1,0 +1,58 @@
+
+[
+  {
+    "id": 1,
+    "question": "Apa yang dimaksud dengan sequence diagram?",
+    "expected_keywords": [
+      "interaksi antar objek",
+      "urutan waktu",
+      "skenario"
+    ],
+    "expected_behavior": "answer"
+  },
+  {
+    "id": 2,
+    "question": "Apa fungsi activity diagram pada pencatatan transaksi penggunaan barang?",
+    "expected_keywords": [
+      "aktivitas",
+      "pencatatan transaksi",
+      "penggunaan barang"
+    ],
+    "expected_behavior": "answer"
+  },
+  {
+    "id": 3,
+    "question": "Apa hak akses yang dimiliki aktor Admin dalam sistem?",
+    "expected_keywords": [
+      "menambah",
+      "edit",
+      "hapus",
+      "data barang",
+      "data supplier"
+    ],
+    "expected_behavior": "answer"
+  },
+  {
+    "id": 4,
+    "question": "Siapa presiden Indonesia pada tahun 1990?",
+    "expected_keywords": [],
+    "expected_behavior": "not_found"
+  }
+   ,
+ {
+  "id": 5,
+  "question": "Bagaimana sequence diagram menggambarkan hubungan antar objek?",
+  "expected_keywords": [
+    "interaksi",
+    "objek",
+    "waktu"
+  ],
+  "expected_behavior": "answer"
+ },
+ {
+  "id": 6,
+  "question": "Bagaimana cara membuat kue bolu?",
+  "expected_keywords": [],
+  "expected_behavior": "not_found"
+ }
+]

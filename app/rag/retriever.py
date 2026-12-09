@@ -37,7 +37,13 @@ def search_similar_documents(
 
     documents = []
 
+    print("\n========== ASTRA DB RAW RESULT ==========")
+
     for result in results:
+        print("Document keys:", list(result.keys()))
+        print("Document name:", result.get("document_name"))
+        print("Similarity:", result.get("$similarity"))
+
         similarity = result.get("$similarity")
 
         if similarity is None:
