@@ -101,6 +101,7 @@ Jangan menambahkan penjelasan di luar JSON.
                 "Index:", item.get("index"),
                 "| Score:", item.get("score")
             )
+            
     except (json.JSONDecodeError, KeyError, TypeError):
         raise ValueError("Format hasil reranking Gemini tidak valid.")
 
