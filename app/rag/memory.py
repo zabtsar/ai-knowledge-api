@@ -1,178 +1,181 @@
 
-import sqlite3
 import uuid
+from datetime import datetime, timezone
 
-from pathlib import Path
-from datetime import datetime
+from sqlalchemy import text
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-DATABASE_DIR = BASE_DIR / "database"
-DATABASE_PATH = DATABASE_DIR / "conversations.db"
+from app.database import engine
 
 def get_connection():
-    DATABASE_DIR.mkdir(parents=True, exist_ok=True)
-
-    connection = sqlite3.connect(
-        DATABASE_PATH,
-        timeout=30
-    )
-
-    connection.row_factory = sqlite3.Row
-    return connection
+    """
+    Membuka koneksi ke PostgreSQL melalui SQLAlchemy.
+    """
+    return engine.connect()
 
 def initialize_memory_database():
-    connection = get_connection()
+    """
+    Membuat tabel percakapan jika belum tersedia.
+    """
 
-    try:
-        cursor = connection.cursor()
+    with engine.begin() as connection:
 
         # Tabel session
-        cursor.execute("""
+        connection.execute(text("""
             CREATE TABLE IF NOT EXISTS chat_sessions (
-                session_id TEXT PRIMARY KEY,
+                session_id VARCHAR(100) PRIMARY KEY,
                 user_id INTEGER NOT NULL,
-                title TEXT NOT NULL DEFAULT 'Percakapan baru',
-                created_at TEXT NOT NULL
+                title VARCHAR(255) NOT NULL DEFAULT 'Percakapan baru',
+                created_at TIMESTAMPTZ NOT NULL
             )
-        """)
+        """))
 
         # Tabel riwayat percakapan
-        cursor.execute("""
+        connection.execute(text("""
             CREATE TABLE IF NOT EXISTS conversation_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
+                id BIGSERIAL PRIMARY KEY,
+                session_id VARCHAR(100) NOT NULL,
                 question TEXT NOT NULL,
                 answer TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TIMESTAMPTZ NOT NULL,
+                CONSTRAINT fk_conversation_session
+                    FOREIGN KEY (session_id)
+                    REFERENCES chat_sessions(session_id)
+                    ON DELETE CASCADE
             )
-        """)
+        """))
 
-        cursor.execute("""
+        # Index untuk pencarian riwayat berdasarkan session
+        connection.execute(text("""
             CREATE INDEX IF NOT EXISTS
             idx_conversation_session
             ON conversation_history(session_id, id)
-        """)
+        """))
 
-        cursor.execute("""
+        # Index untuk pencarian session berdasarkan user
+        connection.execute(text("""
             CREATE INDEX IF NOT EXISTS
             idx_chat_sessions_user
             ON chat_sessions(user_id)
-        """)
-
-        connection.commit()
-
-    finally:
-        connection.close()
+        """))
 
 def create_session(user_id: int) -> dict:
+
     session_id = str(uuid.uuid4())
-    created_at = datetime.now().isoformat(timespec="seconds")
+    created_at = datetime.now(timezone.utc)
 
-    connection = get_connection()
+    with engine.begin() as connection:
 
-    try:
-        cursor = connection.cursor()
+        connection.execute(
+            text("""
+                INSERT INTO chat_sessions (
+                    session_id,
+                    user_id,
+                    title,
+                    created_at
+                )
+                VALUES (
+                    :session_id,
+                    :user_id,
+                    :title,
+                    :created_at
+                )
+            """),
+            {
+                "session_id": session_id,
+                "user_id": user_id,
+                "title": "Percakapan baru",
+                "created_at": created_at
+            }
+        )
 
-        cursor.execute("""
-            INSERT INTO chat_sessions (
-                session_id,
-                user_id,
-                title,
-                created_at
-            )
-            VALUES (?, ?, ?, ?)
-        """, (
-            session_id,
-            user_id,
-            "Percakapan baru",
-            created_at
-        ))
-
-        connection.commit()
-
-        return {
-            "session_id": session_id,
-            "title": "Percakapan baru",
-            "created_at": created_at
-        }
-
-    finally:
-        connection.close()
+    return {
+        "session_id": session_id,
+        "title": "Percakapan baru",
+        "created_at": created_at.isoformat(timespec="seconds")
+    }
 
 def get_user_sessions(user_id: int) -> list:
-    connection = get_connection()
 
-    try:
-        cursor = connection.cursor()
+    with engine.connect() as connection:
 
-        cursor.execute("""
-            SELECT
-                s.session_id,
-                s.title,
-                s.created_at,
-                MAX(c.created_at) AS last_activity
-            FROM chat_sessions s
-            LEFT JOIN conversation_history c
-                ON s.session_id = c.session_id
-            WHERE s.user_id = ?
-            GROUP BY s.session_id
-            ORDER BY s.created_at DESC
-        """, (user_id,))
+        result = connection.execute(
+            text("""
+                SELECT
+                    s.session_id,
+                    s.title,
+                    s.created_at,
+                    MAX(c.created_at) AS last_activity
+                FROM chat_sessions s
+                LEFT JOIN conversation_history c
+                    ON s.session_id = c.session_id
+                WHERE s.user_id = :user_id
+                GROUP BY
+                    s.session_id,
+                    s.title,
+                    s.created_at
+                ORDER BY s.created_at DESC
+            """),
+            {"user_id": user_id}
+        )
 
-        return [dict(row) for row in cursor.fetchall()]
-
-    finally:
-        connection.close()
+        return [
+            dict(row)
+            for row in result.mappings().all()
+        ]
 
 def session_belongs_to_user(
     session_id: str,
     user_id: int
 ) -> bool:
-    connection = get_connection()
 
-    try:
-        cursor = connection.cursor()
+    with engine.connect() as connection:
 
-        cursor.execute("""
-            SELECT 1
-            FROM chat_sessions
-            WHERE session_id = ? AND user_id = ?
-        """, (session_id, user_id))
+        result = connection.execute(
+            text("""
+                SELECT 1
+                FROM chat_sessions
+                WHERE session_id = :session_id
+                  AND user_id = :user_id
+            """),
+            {
+                "session_id": session_id,
+                "user_id": user_id
+            }
+        )
 
-        return cursor.fetchone() is not None
-
-    finally:
-        connection.close()
+        return result.first() is not None
 
 def get_conversation_history(session_id: str) -> list:
+
     if not session_id or not session_id.strip():
         return []
 
-    connection = get_connection()
+    with engine.connect() as connection:
 
-    try:
-        cursor = connection.cursor()
-
-        cursor.execute("""
-            SELECT question, answer, created_at
-            FROM conversation_history
-            WHERE session_id = ?
-            ORDER BY id ASC
-        """, (session_id,))
+        result = connection.execute(
+            text("""
+                SELECT
+                    question,
+                    answer,
+                    created_at
+                FROM conversation_history
+                WHERE session_id = :session_id
+                ORDER BY id ASC
+            """),
+            {"session_id": session_id}
+        )
 
         return [
             dict(row)
-            for row in cursor.fetchall()
+            for row in result.mappings().all()
         ]
-
-    finally:
-        connection.close()
 
 def save_conversation(
     session_id: str,
     question: str,
     answer: str
 ):
+
     if not session_id or not session_id.strip():
         raise ValueError("Session ID tidak boleh kosong.")
 
@@ -182,78 +185,68 @@ def save_conversation(
     if not answer or not answer.strip():
         raise ValueError("Jawaban tidak boleh kosong.")
 
-    connection = get_connection()
+    created_at = datetime.now(timezone.utc)
 
-    try:
-        cursor = connection.cursor()
+    with engine.begin() as connection:
 
-        created_at = datetime.now().isoformat(
-            timespec="seconds"
+        # Simpan riwayat percakapan
+        connection.execute(
+            text("""
+                INSERT INTO conversation_history (
+                    session_id,
+                    question,
+                    answer,
+                    created_at
+                )
+                VALUES (
+                    :session_id,
+                    :question,
+                    :answer,
+                    :created_at
+                )
+            """),
+            {
+                "session_id": session_id,
+                "question": question,
+                "answer": answer,
+                "created_at": created_at
+            }
         )
 
-        cursor.execute("""
-            INSERT INTO conversation_history (
-                session_id,
-                question,
-                answer,
-                created_at
-            )
-            VALUES (?, ?, ?, ?)
-        """, (
-            session_id,
-            question,
-            answer,
-            created_at
-        ))
-
         # Gunakan pertanyaan pertama sebagai judul session
-        cursor.execute("""
-            UPDATE chat_sessions
-            SET title = ?
-            WHERE session_id = ?
-              AND title = 'Percakapan baru'
-        """, (
-            question[:80],
-            session_id
-        ))
-
-        connection.commit()
-
-    finally:
-        connection.close()
+        connection.execute(
+            text("""
+                UPDATE chat_sessions
+                SET title = :title
+                WHERE session_id = :session_id
+                  AND title = 'Percakapan baru'
+            """),
+            {
+                "title": question[:80],
+                "session_id": session_id
+            }
+        )
 
 def delete_session(
     session_id: str,
     user_id: int
 ) -> bool:
-    connection = get_connection()
 
-    try:
-        cursor = connection.cursor()
+    with engine.begin() as connection:
 
-        cursor.execute("""
-            SELECT 1
-            FROM chat_sessions
-            WHERE session_id = ? AND user_id = ?
-        """, (session_id, user_id))
+        result = connection.execute(
+            text("""
+                DELETE FROM chat_sessions
+                WHERE session_id = :session_id
+                  AND user_id = :user_id
+            """),
+            {
+                "session_id": session_id,
+                "user_id": user_id
+            }
+        )
 
-        if cursor.fetchone() is None:
-            return False
+        return result.rowcount > 0
 
-        cursor.execute("""
-            DELETE FROM conversation_history
-            WHERE session_id = ?
-        """, (session_id,))
-
-        cursor.execute("""
-            DELETE FROM chat_sessions
-            WHERE session_id = ? AND user_id = ?
-        """, (session_id, user_id))
-
-        connection.commit()
-        return True
-
-    finally:
-        connection.close()
-
+# Inisialisasi tabel PostgreSQL
 initialize_memory_database()
