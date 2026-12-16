@@ -1,6 +1,11 @@
 
+import logging
+
 from app.rag.answer_generator import client
 from app.rag.pipeline_config import LLM_MODEL
+
+
+logger = logging.getLogger(__name__)
 
 
 def rewrite_question(
@@ -49,17 +54,26 @@ STANDALONE QUESTION:
         )
 
         if not response.text:
+            logger.warning(
+                "Query rewriting menghasilkan respons kosong. "
+                "Menggunakan pertanyaan asli."
+            )
             return question
 
         rewritten_question = response.text.strip()
 
         if not rewritten_question:
+            logger.warning(
+                "Hasil query rewriting kosong. "
+                "Menggunakan pertanyaan asli."
+            )
             return question
 
         return rewritten_question
 
-    except Exception as error:
-        print("Query rewriting gagal:", error)
-        print("Menggunakan pertanyaan asli.")
+    except Exception:
+        logger.exception(
+            "Query rewriting gagal. Menggunakan pertanyaan asli."
+        )
 
         return question

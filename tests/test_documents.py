@@ -1,97 +1,112 @@
 
-def test_create_document(client):
-    response = client.post(
-        "/documents",
+from app.main import app
+
+
+def get_auth_headers(client):
+    """Register and login a test user to obtain a JWT token."""
+    register_response = client.post(
+        "/auth/register",
         json={
-            "title": "Dokumen Testing",
-            "content": "Testing create document",
-            "user_id": None
+            "username": "documenttester",
+            "email": "documenttester@example.com",
+            "password": "TestPassword123"
         }
     )
 
-    assert response.status_code == 201
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+        "/auth/login",
+        json={
+            "username": "documenttester",
+            "password": "TestPassword123"
+        }
+    )
+
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_upload_pdf_success(client, monkeypatch):
+    """Authenticated user can upload a PDF document."""
+
+    headers = get_auth_headers(client)
+
+    # Mock ingestion so the test does not call Gemini or Astra DB.
+def mock_ingest_document(file_path, document_name):
+    return {
+        "document_id": "test-document-id-123",
+        "document_name": document_name,
+        "total_characters": 1200,
+        "total_chunks": 3,
+        "status": "success"
+    }
+
+    monkeypatch.setattr(
+        "app.main.ingest_document",
+        mock_ingest_document
+    )
+
+    response = client.post(
+        "/documents/upload",
+        headers=headers,
+        files={
+            "file": (
+                "testing.pdf",
+                b"%PDF-1.4 dummy PDF content",
+                "application/pdf"
+            )
+        }
+    )
+
+    assert response.status_code == 200
 
     data = response.json()
-    assert data["title"] == "Dokumen Testing"
-    assert data["content"] == "Testing create document"
-    assert "id" in data
 
-def test_read_all_documents(client):
-    client.post(
-        "/documents",
-        json={
-            "title": "Dokumen Pertama",
-            "content": "Isi dokumen pertama",
-            "user_id": None
+    assert data["document_name"] == "testing.pdf"
+    assert data["total_characters"] == 1200
+    assert data["total_chunks"] == 3
+    assert data["status"] == "success"
+
+
+def test_upload_pdf_without_token(client):
+    """Uploading a PDF without JWT must be rejected."""
+
+    response = client.post(
+        "/documents/upload",
+        files={
+            "file": (
+                "testing.pdf",
+                b"%PDF-1.4 dummy PDF content",
+                "application/pdf"
+            )
         }
     )
 
-    response = client.get("/documents")
+    assert response.status_code == 401
 
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["title"] == "Dokumen Pertama"
 
-def test_read_single_document(client):
-    create_response = client.post(
-        "/documents",
-        json={
-            "title": "Dokumen Detail",
-            "content": "Testing read document",
-            "user_id": None
+def test_upload_non_pdf_file(client):
+    """Uploading a non-PDF file must be rejected."""
+
+    headers = get_auth_headers(client)
+
+    response = client.post(
+        "/documents/upload",
+        headers=headers,
+        files={
+            "file": (
+                "testing.txt",
+                b"This is a text file",
+                "text/plain"
+            )
         }
     )
 
-    document_id = create_response.json()["id"]
-
-    response = client.get(f"/documents/{document_id}")
-
-    assert response.status_code == 200
-    assert response.json()["id"] == document_id
-    assert response.json()["title"] == "Dokumen Detail"
-
-def test_update_document(client):
-    create_response = client.post(
-        "/documents",
-        json={
-            "title": "Judul Lama",
-            "content": "Konten lama",
-            "user_id": None
-        }
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Hanya file PDF yang diperbolehkan."
     )
-
-    document_id = create_response.json()["id"]
-
-    response = client.patch(
-        f"/documents/{document_id}",
-        json={
-            "title": "Judul Baru",
-            "content": "Konten baru"
-        }
-    )
-
-    assert response.status_code == 200
-    assert response.json()["title"] == "Judul Baru"
-    assert response.json()["content"] == "Konten baru"
-
-def test_delete_document(client):
-    create_response = client.post(
-        "/documents",
-        json={
-            "title": "Dokumen Hapus",
-            "content": "Dokumen untuk testing delete",
-            "user_id": None
-        }
-    )
-
-    document_id = create_response.json()["id"]
-
-    delete_response = client.delete(
-        f"/documents/{document_id}"
-    )
-
-    assert delete_response.status_code == 204
-
-    get_response = client.get(f"/documents/{document_id}")
-
-    assert get_response.status_code == 404

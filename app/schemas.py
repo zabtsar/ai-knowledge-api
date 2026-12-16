@@ -1,35 +1,25 @@
-from pydantic import BaseModel, ConfigDict
-from typing import Optional
+
 from datetime import datetime
-from pydantic import Field
-from pydantic import Field, EmailStr
+from typing import List, Optional
+from typing import List, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-# Schema untuk membuat Document
-class DocumentCreate(BaseModel):
-    title: str
-    content: Optional[str] = None
-    user_id: Optional[int] = None
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-# Schema untuk memperbarui Document
-class DocumentUpdate(BaseModel):
-    title: Optional[str] = None
-    content: Optional[str] = None
 
-# Schema untuk menampilkan Document
-class DocumentResponse(BaseModel):
-    id: int
-    title: str
-    content: Optional[str]
-    user_id: Optional[int]
-    created_at: datetime
-    updated_at: Optional[datetime] = None
-
-    model_config = ConfigDict(from_attributes=True)
+# =====================================
+# AUTHENTICATION
+# =====================================
 
 class UserCreate(BaseModel):
-    username: str = Field(..., min_length=3, max_length=50)
-    email: str = Field(..., min_length=5, max_length=100)
-    password: str = Field(..., min_length=8)
+    username: str = Field(
+        ...,
+        min_length=3,
+        max_length=50,
+        pattern=r"^[a-zA-Z0-9_]+$",
+    )
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=72)
 
 
 class UserLogin(BaseModel):
@@ -50,42 +40,46 @@ class Token(BaseModel):
     access_token: str
     token_type: str
 
-class UserCreate(BaseModel):
-    username: str = Field(
-        ...,
-        min_length=3,
-        max_length=50,
-        pattern=r"^[a-zA-Z0-9_]+$"
-    )
 
-    email: EmailStr
+# =====================================
+# DOCUMENT INGESTION
+# =====================================
 
-    password: str = Field(
-        ...,
-        min_length=8,
-        max_length=72
-    )
+class DocumentUploadResponse(BaseModel):
+    document_id: str
+    document_name: str
+    total_characters: int
+    total_chunks: int
+    status: str
 
 
-from typing import List, Optional
+class DocumentListItem(BaseModel):
+    document_id: str
+    document_name: str
 
+
+class DocumentListResponse(BaseModel):
+    total_documents: int
+    documents: List[DocumentListItem]
 
 
 class ChatRequest(BaseModel):
     question: str = Field(
         ...,
         min_length=3,
-        max_length=2000,
-        description="Pertanyaan yang ingin diajukan pengguna"
+        max_length=2000
     )
     session_id: str = Field(
         ...,
         min_length=1,
-        max_length=100,
-        description="Identitas sesi percakapan pengguna"
+        max_length=100
     )
+    document_id: Optional[str] = None
+
 
 class ChatSource(BaseModel):
+    source_id: int
+    document_id: Optional[str] = None
     document_name: str
     chunk_index: int
     page_number: Optional[int] = None
@@ -99,23 +93,22 @@ class ChatResponse(BaseModel):
     sources: List[ChatSource]
 
 
-class DocumentUploadResponse(BaseModel):
-    document_name: str
-    total_characters: int
-    total_chunks: int
-    status: str
-
+# =====================================
+# SESSION MANAGEMENT
+# =====================================
 
 class SessionResponse(BaseModel):
     session_id: str
     title: str
     created_at: str
 
+
 class SessionListResponse(BaseModel):
     session_id: str
     title: str
     created_at: str
     last_activity: Optional[str] = None
+
 
 class ConversationHistoryResponse(BaseModel):
     question: str

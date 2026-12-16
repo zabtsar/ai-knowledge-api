@@ -1,39 +1,37 @@
-from typing import Optional
-
-from fastapi import FastAPI, Query
-from pydantic import BaseModel, Field
 
 from typing import List
+import os
+import tempfile
+import logging
 
-from fastapi import FastAPI, Depends, HTTPException, status
-from sqlalchemy.orm import Session
-
-from app import models, schemas
-from app.database import get_db, Base, engine
-
-from app.security import hash_password, verify_password
-from app.auth import create_access_token
-
-from app.auth import get_current_user
-
-from app.auth import require_role
-
-from fastapi import FastAPI, Request
-
+from fastapi import (
+    FastAPI,
+    Depends,
+    HTTPException,
+    status,
+    Request,
+    UploadFile,
+    File
+)
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
 
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
+from app import models, schemas
+from app.database import get_db, Base, engine
+from app.security import hash_password, verify_password
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    require_role
+)
+
 from app.rag.chain import rag_pipeline
-
-import os
-import tempfile
-
-from fastapi import UploadFile, File
 from app.rag.ingestion import ingest_document
-
+from app.rag.vector_store import list_documents
 from app.rag.memory import (
     create_session,
     get_user_sessions,
@@ -44,20 +42,37 @@ from app.rag.memory import (
 
 from app.core.config import APP_ENV, APP_NAME, APP_VERSION
 
+
+logger = logging.getLogger(__name__)
+
+
+# =====================================
+# FASTAPI APPLICATION
+# =====================================
+
 limiter = Limiter(key_func=get_remote_address)
 
 app = FastAPI(
     title=APP_NAME,
     version=APP_VERSION,
-    description="REST API for uploading documents and asking questions about them (RAG).",
+    description=(
+        "API untuk upload dokumen PDF dan tanya jawab "
+        "menggunakan Retrieval-Augmented Generation (RAG)."
+    )
 )
 
 Base.metadata.create_all(bind=engine)
+
 app.state.limiter = limiter
 app.add_exception_handler(
     RateLimitExceeded,
     _rate_limit_exceeded_handler
 )
+
+
+# =====================================
+# CORS CONFIGURATION
+# =====================================
 
 origins = [
     "http://localhost:3000",
@@ -69,181 +84,45 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=[
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS"
+    ],
+    allow_headers=[
+        "Authorization",
+        "Content-Type"
+    ],
 )
 
 
-class EchoRequest(BaseModel):
-    message: str
-
-class NoteCreate(BaseModel):
-    title: str = Field (..., min_length=3, max_length=100)
-    content: Optional[str] = None
+# =====================================
+# ROOT & HEALTH CHECK
+# =====================================
 
 @app.get("/")
 def root():
-    return {"name": APP_NAME, "version": APP_VERSION, "env": APP_ENV, "docs": "/docs"}
+    return {
+        "name": APP_NAME,
+        "version": APP_VERSION,
+        "env": APP_ENV,
+        "docs": "/docs"
+    }
+
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
-
-@app.get("/hello/{name}")
-def hello(name: str):
-    return {"message": f"Hello, {name}!"}
-
-@app.get("/items")
-def list_items(limit: int = Query(10, ge=1, le=50), keyword: Optional[str] = None):        
-    return {"limit": limit, "keyword": keyword}
-
-@app.post("/echo")
-def echo(payload: EchoRequest):
-    return {"echo": payload.message}
-
-@app.post("/notes", status_code=201)
-def create_note(payload: NoteCreate):
     return {
-        "title": payload.title,
-        "content": payload.content
-    }
-def test_hello_zidan():
-    response = client.get("/hello/Zidan")
-
-    assert response.status_code == 200
-    assert response.json() == {"message": "Hello, Zidan!"}
-
-
-def test_items_limit_too_high():
-    response = client.get("/items?limit=100")
-
-    assert response.status_code == 422
-
-
-def test_create_note_title_too_short():
-    response = client.post(
-        "/notes",
-        json={
-            "title": "ab",
-            "content": "Belajar FastAPI"
-        }
-    )
-
-    assert response.status_code == 422
-
-
-def test_create_note_valid():
-    response = client.post(
-        "/notes",
-        json={
-            "title": "Belajar FastAPI",
-            "content": "Mempelajari pytest"
-        }
-    )
-
-    assert response.status_code == 201
-    assert response.json() == {
-        "title": "Belajar FastAPI",
-        "content": "Mempelajari pytest"
+        "status": "ok"
     }
 
-@app.post(
-    "/documents",
-    response_model=schemas.DocumentResponse,
-    status_code=status.HTTP_201_CREATED
-)
-def create_document(
-    document: schemas.DocumentCreate,
-    db: Session = Depends(get_db)
-):
-    new_document = models.Document(**document.model_dump())
 
-    db.add(new_document)
-    db.commit()
-    db.refresh(new_document)
-
-    return new_document
-
-@app.get(
-    "/documents",
-    response_model=List[schemas.DocumentResponse]
-)
-def get_documents(db: Session = Depends(get_db)):
-    documents = db.query(models.Document).all()
-
-    return documents
-
-@app.get(
-    "/documents/{document_id}",
-    response_model=schemas.DocumentResponse
-)
-def get_document(
-    document_id: int,
-    db: Session = Depends(get_db)
-):
-    document = db.query(models.Document).filter(
-        models.Document.id == document_id
-    ).first()
-
-    if document is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found"
-        )
-
-    return document
-
-@app.patch(
-    "/documents/{document_id}",
-    response_model=schemas.DocumentResponse
-)
-def update_document(
-    document_id: int,
-    document_data: schemas.DocumentUpdate,
-    db: Session = Depends(get_db)
-):
-    document = db.query(models.Document).filter(
-        models.Document.id == document_id
-    ).first()
-
-    if document is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found"
-        )
-
-    update_data = document_data.model_dump(exclude_unset=True)
-
-    for key, value in update_data.items():
-        setattr(document, key, value)
-
-    db.commit()
-    db.refresh(document)
-
-    return document
-
-@app.delete(
-    "/documents/{document_id}",
-    status_code=status.HTTP_204_NO_CONTENT
-)
-def delete_document(
-    document_id: int,
-    db: Session = Depends(get_db)
-):
-    document = db.query(models.Document).filter(
-        models.Document.id == document_id
-    ).first()
-
-    if document is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found"
-        )
-
-    db.delete(document)
-    db.commit()
-
-    return None
+# =====================================
+# AUTHENTICATION
+# =====================================
 
 @app.post(
     "/auth/register",
@@ -256,8 +135,6 @@ def register_user(
     user: schemas.UserCreate,
     db: Session = Depends(get_db)
 ):
-    # Pertahankan seluruh isi fungsi register milikmu
-    # Cek apakah username sudah digunakan
     existing_username = db.query(models.User).filter(
         models.User.username == user.username
     ).first()
@@ -268,7 +145,6 @@ def register_user(
             detail="Username already registered"
         )
 
-    # Cek apakah email sudah digunakan
     existing_email = db.query(models.User).filter(
         models.User.email == user.email
     ).first()
@@ -279,7 +155,6 @@ def register_user(
             detail="Email already registered"
         )
 
-    # Hash password sebelum disimpan
     hashed_password = hash_password(user.password)
 
     new_user = models.User(
@@ -296,19 +171,20 @@ def register_user(
     return new_user
 
 
-@app.post("/auth/login", response_model=schemas.Token)
+@app.post(
+    "/auth/login",
+    response_model=schemas.Token
+)
 @limiter.limit("10/minute")
 def login_user(
     request: Request,
     user: schemas.UserLogin,
     db: Session = Depends(get_db)
 ):
-    
     db_user = db.query(models.User).filter(
         models.User.username == user.username
     ).first()
 
-    # Verifikasi username dan password
     if not db_user or not verify_password(
         user.password,
         db_user.password_hash
@@ -316,10 +192,11 @@ def login_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
-            headers={"WWW-Authenticate": "Bearer"}
+            headers={
+                "WWW-Authenticate": "Bearer"
+            }
         )
 
-    # Buat JWT
     access_token = create_access_token(
         data={
             "sub": str(db_user.id),
@@ -332,11 +209,20 @@ def login_user(
         "token_type": "bearer"
     }
 
-@app.get("/auth/me", response_model=schemas.UserResponse)
+
+@app.get(
+    "/auth/me",
+    response_model=schemas.UserResponse
+)
 def read_current_user(
     current_user: models.User = Depends(get_current_user)
 ):
     return current_user
+
+
+# =====================================
+# ROLE-BASED DASHBOARD
+# =====================================
 
 @app.get("/user/dashboard")
 def user_dashboard(
@@ -349,6 +235,7 @@ def user_dashboard(
         "username": current_user.username,
         "role": current_user.role
     }
+
 
 @app.get("/admin/dashboard")
 def admin_dashboard(
@@ -363,67 +250,36 @@ def admin_dashboard(
     }
 
 
-
-@app.post("/chat", response_model=schemas.ChatResponse)
-def chat_with_documents(
-    payload: schemas.ChatRequest,
-    current_user: models.User = Depends(get_current_user)
-):
-    if not session_belongs_to_user(
-        payload.session_id,
-        current_user.id
-    ):
-        raise HTTPException(
-            status_code=404,
-            detail="Session not found"
-        )
-
-    try:
-        result = rag_pipeline(
-            question=payload.question,
-            session_id=payload.session_id
-        )
-
-        return result
-
-    except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
-
-    except Exception:
-        import traceback
-        traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500,
-            detail="Terjadi kesalahan saat memproses dokumen."
-        )
-
-
+# =====================================
+# DOCUMENT MANAGEMENT
+# Shared Knowledge Base
+# =====================================
 
 @app.post(
     "/documents/upload",
-    response_model=schemas.DocumentUploadResponse
+    response_model=schemas.DocumentUploadResponse,
+    status_code=status.HTTP_201_CREATED
 )
-
-def upload_document(file: UploadFile = File(...)):
-    # Validasi ekstensi file
+def upload_document(
+    file: UploadFile = File(...),
+    current_user: models.User = Depends(get_current_user)
+):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
-            status_code=400,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail="Hanya file PDF yang diperbolehkan."
         )
 
     temp_path = None
 
     try:
-        # Simpan file sementara
+        document_name = os.path.basename(file.filename)
+
         with tempfile.NamedTemporaryFile(
             delete=False,
             suffix=".pdf"
         ) as temp_file:
+
             temp_path = temp_file.name
 
             while True:
@@ -434,39 +290,112 @@ def upload_document(file: UploadFile = File(...)):
 
                 temp_file.write(chunk)
 
-        # Proses ingestion
         result = ingest_document(
             file_path=temp_path,
-            document_name=os.path.basename(file.filename)
+            document_name=document_name
         )
 
-        # Gunakan nama asli file untuk response
-        result["document_name"] = os.path.basename(file.filename)
+        logger.info(
+            "Dokumen berhasil diupload: %s oleh user ID %s",
+            document_name,
+            current_user.id
+        )
 
         return result
 
     except ValueError as error:
         raise HTTPException(
-            status_code=400,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error)
         )
 
-    
-    except Exception as error:
-        import traceback
-        traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500,
-            detail="Terjadi kesalahan saat memproses dokumen."
+    except Exception:
+        logger.exception(
+            "Gagal memproses upload dokumen."
         )
 
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Terjadi kesalahan saat memproses dokumen."
+        )
 
     finally:
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
 
         file.file.close()
+
+
+@app.get(
+    "/documents",
+    response_model=schemas.DocumentListResponse)
+def get_documents(
+    current_user: models.User = Depends(get_current_user)
+):
+    try:
+        documents = list_documents()
+
+        return {
+            "total_documents": len(documents),
+            "documents": documents
+        }
+
+    except Exception:
+        logger.exception(
+            "Gagal mengambil daftar dokumen."
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Gagal mengambil daftar dokumen."
+        )
+
+
+# =====================================
+# CHAT WITH DOCUMENTS
+# =====================================
+
+@app.post(
+    "/chat",
+    response_model=schemas.ChatResponse
+)
+def chat_with_documents(
+    payload: schemas.ChatRequest,
+    current_user: models.User = Depends(get_current_user)
+):
+    if not session_belongs_to_user(
+        payload.session_id,
+        current_user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found"
+        )
+
+    try:
+        result = rag_pipeline(
+            question=payload.question,
+            session_id=payload.session_id,
+            document_id=payload.document_id
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error)
+        )
+
+    except Exception:
+        logger.exception(
+            "Gagal memproses chat."
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Terjadi kesalahan saat memproses dokumen."
+        )
 
 
 # =====================================
@@ -483,6 +412,7 @@ def create_chat_session(
 ):
     return create_session(current_user.id)
 
+
 @app.get(
     "/sessions",
     response_model=List[schemas.SessionListResponse]
@@ -491,6 +421,7 @@ def list_chat_sessions(
     current_user: models.User = Depends(get_current_user)
 ):
     return get_user_sessions(current_user.id)
+
 
 @app.get(
     "/sessions/{session_id}/history",
@@ -505,11 +436,12 @@ def get_chat_history(
         current_user.id
     ):
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Session not found"
         )
 
     return get_conversation_history(session_id)
+
 
 @app.delete(
     "/sessions/{session_id}",
@@ -526,7 +458,7 @@ def remove_chat_session(
 
     if not deleted:
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Session not found"
         )
 

@@ -1,4 +1,6 @@
 
+from typing import Optional
+
 from app.rag.retrieval_pipeline import retrieve_and_rerank
 from app.rag.answer_generator import generate_answer
 from app.rag.query_rewriter import rewrite_question
@@ -8,7 +10,15 @@ from app.rag.memory import (
 )
 
 
-def rag_pipeline(question: str, session_id: str) -> dict:
+def rag_pipeline(
+    question: str,
+    session_id: str,
+    document_id: Optional[str] = None
+) -> dict:
+
+    # =====================================
+    # VALIDATION
+    # =====================================
 
     if not question or not question.strip():
         raise ValueError("Pertanyaan tidak boleh kosong.")
@@ -16,7 +26,10 @@ def rag_pipeline(question: str, session_id: str) -> dict:
     if not session_id or not session_id.strip():
         raise ValueError("Session ID tidak boleh kosong.")
 
-    # 1. Ambil 5 percakapan terakhir
+    # =====================================
+    # 1. CONVERSATION HISTORY
+    # =====================================
+
     history = get_conversation_history(session_id)
     recent_history = history[-5:]
 
@@ -28,28 +41,44 @@ def rag_pipeline(question: str, session_id: str) -> dict:
             f"Assistant: {item['answer']}"
         )
 
-    conversation_history = "\n".join(history_parts)
+    conversation_history = "\n\n".join(history_parts)
 
-    # 2. Rewrite pertanyaan berdasarkan history
+    # =====================================
+    # 2. QUERY REWRITING
+    # =====================================
+
     standalone_question = rewrite_question(
         question=question,
         history=conversation_history
     )
 
-    print("\n========== QUERY REWRITING DEBUG ==========")
-    print("Original question:", question)
-    print("Standalone question:", standalone_question)
-    print("===========================================\n")
+    if not standalone_question or not standalone_question.strip():
+        standalone_question = question
 
-    # 3. Retrieval dan reranking
-    results = retrieve_and_rerank(standalone_question)
+    # =====================================
+    # 3. RETRIEVAL & RERANKING
+    # =====================================
+
+    results = retrieve_and_rerank(
+        question=standalone_question,
+        document_id=document_id
+    )
+
+    # =====================================
+    # 4. HANDLE EMPTY RETRIEVAL
+    # =====================================
 
     if not results:
         answer = (
-            "Maaf, informasi yang relevan tidak ditemukan dalam dokumen."
+            "Maaf, informasi yang relevan tidak ditemukan "
+            "dalam knowledge base."
         )
 
-        save_conversation(session_id, question, answer)
+        save_conversation(
+            session_id,
+            question,
+            answer
+        )
 
         return {
             "question": question,
@@ -57,42 +86,77 @@ def rag_pipeline(question: str, session_id: str) -> dict:
             "sources": []
         }
 
-    # 4. Susun context dokumen
+    # =====================================
+    # 5. BUILD CONTEXT & SOURCE MAPPING
+    # =====================================
+
     context_parts = []
+    sources = []
 
     for index, result in enumerate(results, start=1):
+
+        source_id = index
+
+        document_id_source = result.get("document_id")
+        document_name = result.get("document_name", "")
+        chunk_index = result.get("chunk_index")
+        page_number = result.get("page_number")
+        similarity = result.get("similarity")
+        rerank_score = result.get("rerank_score")
+        text_content = result.get("text", "")
+
         context_parts.append(
             f"""
-Sumber {index}: {result['document_name']}
-Halaman: {result.get('page_number')}
-Isi:
-{result['text']}
+[SOURCE {source_id}]
+Document ID: {document_id_source}
+Document name: {document_name}
+Chunk index: {chunk_index}
+Page number: {page_number}
+Similarity score: {similarity}
+Rerank score: {rerank_score}
+
+Document content:
+{text_content}
+
+[END SOURCE {source_id}]
 """
         )
 
+        sources.append({
+            "source_id": source_id,
+            "document_id": document_id_source,
+            "document_name": document_name,
+            "chunk_index": chunk_index,
+            "page_number": page_number,
+            "similarity": similarity,
+            "rerank_score": rerank_score
+        })
+
     context = "\n".join(context_parts)
 
-    # 5. Generate jawaban
+    # =====================================
+    # 6. ANSWER GENERATION
+    # =====================================
+
     answer = generate_answer(
-        question=question,
+        question=standalone_question,
         context=context,
         history=conversation_history
     )
 
-    # 6. Simpan percakapan
-    save_conversation(session_id, question, answer)
+    # =====================================
+    # 7. SAVE CONVERSATION
+    # =====================================
 
-    # 7. Susun metadata sumber
-    sources = []
+    save_conversation(
+        session_id,
+        question,
+        answer
+    )
 
-    for result in results:
-        sources.append({
-            "document_name": result["document_name"],
-            "chunk_index": result["chunk_index"],
-            "page_number": result.get("page_number"),
-            "similarity": result["similarity"],
-            "rerank_score": result.get("rerank_score")
-        })
+    # =====================================
+    # 8. RETURN RESPONSE
+    # =====================================
 
     return {
         "question": question,
