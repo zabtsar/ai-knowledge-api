@@ -1,8 +1,11 @@
 
 import os
+import time
+import logging
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import errors
 
 from app.rag.pipeline_config import (
     LLM_MODEL,
@@ -10,6 +13,8 @@ from app.rag.pipeline_config import (
 )
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
@@ -20,6 +25,19 @@ if not GEMINI_API_KEY:
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
+# ==========================================
+# RETRY CONFIGURATION
+# ==========================================
+
+MAX_RETRIES = 3
+
+RETRYABLE_STATUS_CODES = {
+    429,  # Too Many Requests
+    500,  # Internal Server Error
+    502,  # Bad Gateway
+    503,  # Service Unavailable
+    504   # Gateway Timeout
+}
 
 def generate_answer(
     question: str,
@@ -167,27 +185,74 @@ ANSWER:
 """
 
     # ==========================================
-    # 3. GENERATE ANSWER
+    # 3. GENERATE ANSWER WITH RETRY
     # ==========================================
 
-    response = client.models.generate_content(
-        model=LLM_MODEL,
-        contents=prompt,
-        config={
-            "temperature": LLM_TEMPERATURE
-        }
+    for attempt in range(MAX_RETRIES + 1):
+
+        try:
+            logger.info(
+                "Meminta jawaban dari Gemini. Percobaan %s/%s",
+                attempt + 1,
+                MAX_RETRIES + 1
+            )
+
+            response = client.models.generate_content(
+                model=LLM_MODEL,
+                contents=prompt,
+                config={
+                    "temperature": LLM_TEMPERATURE
+                }
+            )
+
+            # ==========================================
+            # 4. VALIDASI RESPONSE
+            # ==========================================
+
+            if not response.text or not response.text.strip():
+                return (
+                    "Maaf, belum ada jawaban yang dapat dihasilkan "
+                    "dari dokumen."
+                )
+
+            answer = response.text.strip()
+
+            logger.info("Jawaban Gemini berhasil dihasilkan.")
+
+            return answer
+
+        except errors.APIError as e:
+
+            status_code = getattr(e, "code", None)
+
+            if (
+                status_code not in RETRYABLE_STATUS_CODES
+                or attempt >= MAX_RETRIES
+            ):
+                logger.exception(
+                    "Gemini API gagal. Status code: %s",
+                    status_code
+                )
+
+                if status_code in RETRYABLE_STATUS_CODES:
+                    raise RuntimeError(
+                        "Layanan AI sedang sibuk atau tidak tersedia. "
+                        "Silakan coba kembali beberapa saat lagi."
+                    ) from e
+
+                raise
+
+            wait_time = 2 ** attempt
+
+            logger.warning(
+                "Gemini API mengalami error %s. "
+                "Mencoba ulang dalam %s detik.",
+                status_code,
+                wait_time
+            )
+
+            time.sleep(wait_time)
+
+    raise RuntimeError(
+        "Gagal mendapatkan jawaban dari layanan AI."
     )
-
-    # ==========================================
-    # 4. VALIDASI RESPONSE
-    # ==========================================
-
-    if not response.text or not response.text.strip():
-        return (
-            "Maaf, belum ada jawaban yang dapat dihasilkan "
-            "dari dokumen."
-        )
-
-    answer = response.text.strip()
-
-    return answer
