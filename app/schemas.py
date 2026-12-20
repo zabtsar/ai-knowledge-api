@@ -1,8 +1,6 @@
 
 from datetime import datetime
 from typing import List, Optional
-from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -63,6 +61,10 @@ class DocumentListResponse(BaseModel):
     documents: List[DocumentListItem]
 
 
+# =====================================
+# CHAT
+# =====================================
+
 class ChatRequest(BaseModel):
     question: str = Field(
         ...,
@@ -100,17 +102,17 @@ class ChatResponse(BaseModel):
 class SessionResponse(BaseModel):
     session_id: str
     title: str
-    created_at: str
+    created_at: datetime
 
 
 class SessionListResponse(BaseModel):
     session_id: str
     title: str
-    created_at: str
-    last_activity: Optional[str] = None
+    created_at: datetime
+    last_activity: Optional[datetime] = None
 
 
 class ConversationHistoryResponse(BaseModel):
     question: str
     answer: str
-    created_at: str
+    created_at: datetime
