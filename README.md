@@ -198,3 +198,22 @@ ai-knowledge-api/
 
 - GitHub: https://github.com/zabtsar
 - LinkedIn: https://linkedin.com/in/zidanabsarabdallah
+
+## API Demonstration
+
+The following screenshots demonstrate the main API functionalities through the interactive Swagger documentation.
+
+### 1. API Documentation
+![API Documentation](docs/images/api-documentation.png)
+
+### 2. PDF Document Upload
+![PDF Upload](docs/images/pdf-upload.png)
+
+### 3. Document Listing
+![Document List](docs/images/document-list.png)
+
+### 4. RAG Chat
+![RAG Chat](docs/images/rag-chat.png)
+
+### 5. Conversation History
+![Conversation History](docs/images/conversation-history.png)
